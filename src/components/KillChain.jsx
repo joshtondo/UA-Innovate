@@ -12,6 +12,7 @@ function isBadDomain(domain) {
   });
 }
 
+// Each stage knows how to count its own evidence and build a Log Explorer filter
 const STAGES = [
   {
     id:      "recon",
@@ -117,18 +118,32 @@ const STAGES = [
     mitre:   "TA0010",
     countEvidence: (data) => {
       const rows = Object.entries(data).filter(([k]) => k.includes("firewall")).flatMap(([,v]) => v || []);
-      return rows.filter((r) => r.action === "Block" && r.destination_port === "443").length;
+      // Exfil = internal source IP trying to reach external on 443, blocked
+      return rows.filter((r) =>
+        r.action === "Block" &&
+        r.destination_port === "443" &&
+        String(r.source_ip || "").startsWith("10.")
+      ).length;
     },
     detect: (data) => {
       const rows = Object.entries(data).filter(([k]) => k.includes("firewall")).flatMap(([,v]) => v || []);
-      return rows.filter((r) => r.action === "Block" && r.destination_port === "443").length > 20;
+      return rows.filter((r) =>
+        r.action === "Block" &&
+        r.destination_port === "443" &&
+        String(r.source_ip || "").startsWith("10.")
+      ).length > 20;
     },
     filterKey:   "Block",
     filterSource:"firewall",
     narrative:   (data) => {
       const rows    = Object.entries(data).filter(([k]) => k.includes("firewall")).flatMap(([,v]) => v || []);
-      const blocked = rows.filter((r) => r.action === "Block" && r.destination_port === "443");
-      return `${blocked.length} outbound HTTPS connections blocked. Possible data exfiltration attempt via encrypted channel.`;
+      const blocked = rows.filter((r) =>
+        r.action === "Block" &&
+        r.destination_port === "443" &&
+        String(r.source_ip || "").startsWith("10.")
+      );
+      const srcs = [...new Set(blocked.map((r) => r.source_ip))];
+      return `${blocked.length} outbound HTTPS connections from ${srcs.join(", ")} blocked. Possible data exfiltration attempt via encrypted channel.`;
     },
   },
 ];
@@ -139,6 +154,7 @@ export default function KillChain({ data, onFilterSelect }) {
   const activeStages = new Set(STAGES.filter((s) => s.detect(data)).map((s) => s.id));
   const activeCount  = activeStages.size;
 
+  // Build the attack narrative sentence
   const narrativeSentence = (() => {
     if (!activeStages.has("recon") && !activeStages.has("access")) return null;
     const parts = [];
@@ -174,6 +190,7 @@ export default function KillChain({ data, onFilterSelect }) {
         </div>
       </div>
 
+      {/* Stage nodes */}
       <div className="kill-chain">
         {STAGES.map((stage, i) => {
           const isActive   = activeStages.has(stage.id);
@@ -229,6 +246,7 @@ export default function KillChain({ data, onFilterSelect }) {
         })}
       </div>
 
+      {/* Expanded evidence panel */}
       {expandedStage && (() => {
         const stage = STAGES.find((s) => s.id === expandedStage);
         if (!stage) return null;
@@ -261,6 +279,7 @@ export default function KillChain({ data, onFilterSelect }) {
         );
       })()}
 
+      {/* Attack narrative */}
       {narrativeSentence && (
         <div style={{
           marginTop: "14px", padding: "10px 14px",

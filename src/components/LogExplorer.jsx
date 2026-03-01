@@ -1,8 +1,10 @@
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Search, X, ChevronDown, ChevronUp, Zap } from "lucide-react";
 import { formatTimestamp } from "../utils/formatTime";
 import { sanitizeQuery } from "../utils/sanitize";
 
+// Dynamically resolve label/color by keyword match so any filename variant works
+// e.g. "malware_alerts_1" → "Malware", "auth_logs_2" → "Auth"
 function getSourceLabel(key) {
   const k = key.toLowerCase();
   if (k.includes("malware")) return "Malware";
@@ -21,6 +23,7 @@ function getSourceColor(key) {
   return "var(--text-muted)";
 }
 
+// Source tab keys — canonical names used for filtering
 const SOURCE_TAB_KEYS = {
   auth:     (key) => key.toLowerCase().includes("auth"),
   dns:      (key) => key.toLowerCase().includes("dns"),
@@ -70,21 +73,17 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
   const [sortDir,      setSortDir]      = useState("desc");
   const containerRef = useRef(null);
 
-  const SOURCE_MAP = {
-    auth:     "auth_logs",
-    dns:      "dns_logs",
-    firewall: "firewall_logs",
-    malware:  "malware_alerts",
-  };
 
+  // Apply external filter (e.g. from Kill Chain "View in Log Explorer")
   useEffect(() => {
     if (!externalFilter || !externalFilterTrigger) return;
     setQuery(externalFilter.query || "");
-    const normalized = SOURCE_MAP[externalFilter.source] || externalFilter.source || "all";
-    setActiveSource(normalized);
+    // externalFilter.source is already a canonical key ("auth","dns","firewall","malware","all")
+    const src = externalFilter.source?.toLowerCase() || "all";
+    setActiveSource(SOURCE_TAB_KEYS[src] ? src : "all");
     setPage(1);
     setTimeout(() => containerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
-  }, [externalFilterTrigger]);
+  }, [externalFilterTrigger]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allRows = useMemo(() =>
     Object.entries(data).flatMap(([source, rows]) =>
@@ -100,6 +99,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
       const queryMatch  = rowMatchesQuery(row, query);
       return sourceMatch && queryMatch;
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allRows, query, activeSource]);
 
   const sorted = useMemo(() =>
@@ -152,6 +152,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
         </span>
       </div>
 
+      {/* Quick filter buttons */}
       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "10px" }}>
         <span style={{ fontSize: "10px", color: "var(--text-muted)", letterSpacing: "0.1em", textTransform: "uppercase", alignSelf: "center", fontFamily: "'Share Tech Mono', monospace", marginRight: "2px" }}>
           <Zap size={10} style={{ display: "inline", marginRight: "4px" }} />Quick
@@ -180,6 +181,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
         ))}
       </div>
 
+      {/* Search bar + source tabs */}
       <div style={{ display: "flex", gap: "10px", marginBottom: "12px", flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: "200px", position: "relative" }}>
           <Search size={13} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", pointerEvents: "none" }} />
@@ -229,6 +231,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
         </div>
       </div>
 
+      {/* Table */}
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", fontFamily: "'Share Tech Mono', monospace" }}>
           <thead>
@@ -262,8 +265,8 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
               const isExpanded = expandedRow === i;
               const srcColor   = getSourceColor(row._source);
               return (
-                <React.Fragment key={i}>
-                  <tr
+                <>
+                  <tr key={i}
                     onClick={() => setExpandedRow(isExpanded ? null : i)}
                     style={{ borderBottom: "1px solid var(--border)", cursor: "pointer", background: isExpanded ? "rgba(0,170,255,0.05)" : "transparent", transition: "background 0.15s" }}
                     onMouseEnter={(e) => { if (!isExpanded) e.currentTarget.style.background = "var(--bg-secondary)"; }}
@@ -275,6 +278,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
                       </span>
                     </td>
                     {columns.map((col) => {
+                      // RED = bad values, GREEN = good values
                       const val = row[col];
                       const displayVal = col === "timestamp" ? formatTimestamp(val) : val;
                       const cellColor =
@@ -290,7 +294,7 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
                     })}
                   </tr>
                   {isExpanded && (
-                    <tr style={{ background: "rgba(0,170,255,0.04)" }}>
+                    <tr key={`${i}-exp`} style={{ background: "rgba(0,170,255,0.04)" }}>
                       <td colSpan={columns.length + 1} style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 24px" }}>
                           {Object.entries(row).filter(([k]) => k !== "_source").map(([k, v]) => (
@@ -305,13 +309,14 @@ export default function LogExplorer({ data, externalFilter, externalFilterTrigge
                       </td>
                     </tr>
                   )}
-                </React.Fragment>
+                </>
               );
             })}
           </tbody>
         </table>
       </div>
 
+      {/* Pagination */}
       {totalPages > 1 && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--border)", flexWrap: "wrap", gap: "8px" }}>
           <span style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "'Share Tech Mono', monospace" }}>

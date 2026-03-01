@@ -108,6 +108,10 @@ body {
   opacity: 0.35;
 }
 .card:hover { border-color: var(--border-bright); }
+.card.timeline-card {
+  overflow: visible;
+}
+
 
 .card-title {
   font-size: 11px;

@@ -1,38 +1,12 @@
 import { useState, useEffect } from "react";
 import Papa from "papaparse";
 
-// Vite glob (relative to project root) discovers CSVs in public/data
-const csvModules = import.meta.glob("./public/data/*.csv", { query: "?url", import: "default", eager: true });
-
-// Fallback: explicit list of files in public/data so data loads even if glob misses (e.g. wrong cwd on Windows)
-const FALLBACK_FILES = [
-  "auth_logs.csv",
-  "auth_logs 1.csv",
-  "dns_logs.csv",
-  "firewall_logs.csv",
-  "malware_alerts.csv",
-  "malware_alerts 1.csv",
-];
-
-function getDiscovered() {
-  const keys = Object.keys(csvModules);
-  if (keys.length > 0) {
-    return keys.map((fullPath) => {
-      const filename = fullPath.replace(/^.*[/\\]/, "");
-      const name = filename.replace(/\.csv$/i, "").trim();
-      const url = `/data/${encodeURI(filename)}`;
-      return { name, url, filename };
-    });
-  }
-  return FALLBACK_FILES.map((filename) => {
-    const name = filename.replace(/\.csv$/i, "").trim();
-    const url = `/data/${encodeURI(filename)}`;
-    return { name, url, filename };
-  });
-}
-
-const discovered = getDiscovered();
-
+/**
+ * useLogData — auto-discovers all CSVs in public/data/ via manifest.json,
+ * which is generated dynamically by the Vite plugin in vite.config.js.
+ *
+ * To add data: just drop a CSV into public/data/. Nothing else needed.
+ */
 export default function useLogData() {
   const [data,    setData]    = useState({});
   const [loading, setLoading] = useState(true);
@@ -40,15 +14,19 @@ export default function useLogData() {
   const [stats,   setStats]   = useState({});
 
   useEffect(() => {
-    if (discovered.length === 0) {
-      setLoading(false);
-      return;
-    }
+    fetch("/data/manifest.json", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error(`manifest.json fetch failed: ${res.status}`);
+        return res.json();
+      })
+      .then((filenames) => {
+        console.log("[useLogData] Discovered:", filenames);
 
-    Promise.all(
-      discovered.map(
-        ({ name, url, filename }) =>
-          new Promise((resolve) =>
+        const tasks = filenames.map((filename) => {
+          const name = filename.replace(/\.csv$/i, "").trim();
+          const url  = `/data/${filename}`;
+
+          return new Promise((resolve) =>
             Papa.parse(url, {
               download:        true,
               header:          true,
@@ -60,27 +38,40 @@ export default function useLogData() {
                 const clean = result.data.filter((row) =>
                   Object.values(row).some((v) => v !== "" && v != null)
                 );
+                console.log(`[useLogData] "${filename}": ${clean.length} rows`);
                 resolve({ name, rows: clean, rawCount: result.data.length });
               },
               error: (err) => {
-                console.error(`[useLogData] Failed to load "${filename}":`, err);
+                console.warn(`[useLogData] "${filename}" failed:`, err.message || err);
                 resolve({ name, rows: [], rawCount: 0 });
               },
             })
-          )
-      )
-    ).then((results) => {
-      const loaded = {};
-      const counts = {};
-      results.forEach(({ name, rows, rawCount }) => {
-        loaded[name]  = rows;
-        counts[name]  = { loaded: rows.length, raw: rawCount };
+          );
+        });
+
+        return Promise.all(tasks);
+      })
+      .then((results) => {
+        const loaded = {};
+        const counts = {};
+        results.forEach(({ name, rows, rawCount }) => {
+          if (rows.length > 0) {
+            loaded[name] = rows;
+            counts[name] = { loaded: rows.length, raw: rawCount };
+          }
+        });
+
+        setData(loaded);
+        setFiles(Object.keys(loaded));
+        setStats(counts);
+        setLoading(false);
+
+        console.log("[useLogData] Keys:", Object.keys(loaded));
+      })
+      .catch((err) => {
+        console.error("[useLogData] Manifest error:", err);
+        setLoading(false);
       });
-      setData(loaded);
-      setFiles(results.map((r) => r.name));
-      setStats(counts);
-      setLoading(false);
-    });
   }, []);
 
   return { data, loading, files, stats };

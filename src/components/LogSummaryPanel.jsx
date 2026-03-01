@@ -6,10 +6,10 @@ import { sanitizePromptInput } from "../utils/sanitize";
 // Passes representative samples + full statistics so the AI has real data
 // without exceeding token limits on large log files.
 function buildDataContext(data) {
-  const authRows     = Object.entries(data).filter(([k]) => k.includes("auth")).flatMap(([,v]) => v || []);
-  const dnsRows      = Object.entries(data).filter(([k]) => k.includes("dns")).flatMap(([,v]) => v || []);
-  const firewallRows = Object.entries(data).filter(([k]) => k.includes("firewall")).flatMap(([,v]) => v || []);
-  const malwareRows  = Object.entries(data).filter(([k]) => k.includes("malware")).flatMap(([,v]) => v || []);
+  const authRows     = Object.entries(data).filter(([k]) => k.toLowerCase().includes("auth")).flatMap(([,v]) => v || []);
+  const dnsRows      = Object.entries(data).filter(([k]) => k.toLowerCase().includes("dns")).flatMap(([,v]) => v || []);
+  const firewallRows = Object.entries(data).filter(([k]) => k.toLowerCase().includes("firewall")).flatMap(([,v]) => v || []);
+  const malwareRows  = Object.entries(data).filter(([k]) => k.toLowerCase().includes("malware")).flatMap(([,v]) => v || []);
 
   // Auth breakdown
   const authFails   = authRows.filter((r) => String(r.action || "").toLowerCase().includes("failed"));
@@ -33,9 +33,12 @@ function buildDataContext(data) {
   // Firewall breakdown
   const fwBlocks  = firewallRows.filter((r) => String(r.action||"").toLowerCase() === "block");
   const fwAllows  = firewallRows.filter((r) => String(r.action||"").toLowerCase() === "allow");
-  const blockByIP = fwBlocks.reduce((acc,r) => { acc[r.source_ip]=(acc[r.source_ip]||0)+1; return acc; }, {});
+  const inboundBlocks  = fwBlocks.filter((r) => !String(r.source_ip||"").startsWith("10.") && String(r.destination_ip||"").startsWith("10."));
+  const outboundBlocks = fwBlocks.filter((r) => String(r.source_ip||"").startsWith("10."));
+  const blockByIP = inboundBlocks.reduce((acc,r) => { acc[r.source_ip]=(acc[r.source_ip]||0)+1; return acc; }, {});
   const topBlockedIPs = Object.entries(blockByIP).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([ip,n])=>`${ip}(${n})`).join(", ");
   const blockPorts = [...new Set(fwBlocks.map((r)=>r.destination_port).filter(Boolean))].slice(0,10).join(", ");
+  const ddosTargets = [...new Set(inboundBlocks.map((r) => r.destination_ip).filter(Boolean))].join(", ");
 
   // Malware — include every row since there are very few
   const malwareFull = malwareRows.map((r) =>
@@ -71,7 +74,9 @@ Clients querying malicious domains: ${badClients.join(", ") || "none"}
 Top clean domains: ${topGoodDomains || "none"}
 
 FIREWALL LOG DETAILS:
-Top blocked source IPs: ${topBlockedIPs || "none"}
+Total blocks: ${fwBlocks.length} | Inbound blocks (DDoS pattern): ${inboundBlocks.length} | Outbound blocks (exfil pattern): ${outboundBlocks.length}
+DDoS targeted internal IPs: ${ddosTargets || "none"}
+Top inbound blocked source IPs: ${topBlockedIPs || "none"}
 Blocked destination ports: ${blockPorts || "none"}
 
 MALWARE ALERTS (all records):
